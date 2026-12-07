@@ -1,6 +1,29 @@
 [package]
-description = scan detection in 2.x world. Forward porting of bro-1.5.3 scan.bro accompanied with new heuristics and quicker detections
-tags = scan detection
-version = 0.1
+name = scan-NG
+summary = Distributed, cluster-aware, multi-heuristic scan and scanner detection for Zeek.
+description =
+    scan-NG watches inbound traffic for the behavioural signatures of
+    reconnaissance -- horizontal sweeps, darknet probing, low-port trolling,
+    subnet-wide knocking, and backscatter from spoofed-source DoS -- and emits
+    Zeek notices (and an optional scan_summary.log) for each confirmed scanner.
+    .
+    Heuristics run as cheap per-connection predicates on workers; candidates are
+    HRW-routed to a single proxy that owns the authoritative aggregation state,
+    so a scanner is confirmed and reported exactly once across the cluster. The
+    same code path runs in standalone `zeek -r` mode.
+    .
+    The package ships no site-specific policy. Set Site::local_nets for your own
+    address space before use; scripts/site-policy.zeek.example documents the
+    whitelist and tolerated-service knobs most sites need. Detection is
+    log-only by default -- load scripts/scan-policy-drop.zeek to add
+    active response.
 script_dir = scripts
-#test_command = ( cd tests && btest -d )
+tags =
+    scan detection
+    port scan
+    reconnaissance
+    cluster
+    notice
+depends =
+    zeek >=8.0.0
+test_command = cd tests && btest -j 4

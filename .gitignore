@@ -1,0 +1,12 @@
+# btest working state
+tests/.tmp/
+tests/.btest.failed.dat
+tests/Scripts/__pycache__/
+
+# Editor / OS noise
+*.swp
+*~
+.DS_Store
+
+# Logs from running zeek in the checkout
+/*.log

@@ -22,15 +22,6 @@ export {
 	global landmine_distinct_peers: table[addr] of set[addr] &read_expire=1 day
 	    &expire_func=landmine_scan_summary &redef;
 
-	#	Expire functions that trigger summaries.
-	global c_landmine_scan_summary: function(t: table[addr] of opaque of
-	    cardinality, orig: addr): interval;
-
-	global c_landmine_distinct_peers: table[addr] of opaque of cardinality
-	    &default=function(n: any): opaque of cardinality {
-		return hll_cardinality_init(0.1, 0.99);
-	} &read_expire=1 days &expire_func=c_landmine_scan_summary;
-
 	global landmine_ignore_ports: set[port] = {
 		53/tcp,
 		53/udp
@@ -143,7 +134,9 @@ function filterate_LandMineScan(c: connection, darknet: bool): string
 		return "";
 	}
 
-	if ( /\^h/ in c$history )
+	# skip flipped connections: the marker is a bare '^' (as check-knock uses).
+	# /\^h/ matched the literal "^h", which Zeek never emits, so this was a no-op.
+	if ( /\^/ in c$history )
 		return "";
 
 	if ( allow_icmp_landmine_check ) {

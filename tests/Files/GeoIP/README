@@ -1,0 +1,12 @@
+test-city.mmdb: GeoIP fixture for the scan-NG tests
+===================================================
+
+Invented data: it gives the private addresses of the synthetic test traces a
+place (the site, one scanner 39 miles away, the others in far capitals).
+Nothing in it comes from a real GeoIP database. It is built by
+tests/Scripts/gen-geoip-fixture.py, which holds the whole table.
+
+It exists so that test results do not depend on the GeoIP database of the test
+host: KnockKnock's threshold depends on the scanner's distance from its target.
+
+Test data only.

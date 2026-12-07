@@ -1,9 +1,11 @@
 module Scan;
 
 export {
-	redef Config::config_files += {
-		"/YURT/feeds/zeek-FP/Scan::scan-config.zeek"
-	};
+	# Zeek's Config framework can re-read `option` values (everything declared
+	# with `option` below) from a file at runtime, so thresholds can be
+	# retuned without restarting. Point it at your own file to enable that:
+	#
+	#	redef Config::config_files += { "/path/to/scan-options.cfg" };
 
 	# List of well known local server/ports to exclude for scanning
         # purposes. skips
@@ -15,7 +17,8 @@ export {
         } &redef;
 
 
-	option ignore_hot_subnets: set[subnet] = { [2620:0:28B0::]/44,} ;
+	## Sources in these networks never make their subnet hot.
+	option ignore_hot_subnets: set[subnet] = { };
 	option ignore_hot_subnets_ports: set[port] = { 53/tcp, 853/tcp,};
 
 	global Scan::add_to_known_scanners: function(orig: addr, detect: string);
@@ -33,7 +36,7 @@ export {
 		scanner: addr &log;
 		status: bool &default=F;
 		#sport: port &log &optional ;
-		detection: string &log &optional &default="";
+		detection: string &log &default="";
 		detect_ts: time &default=double_to_time(0.0);
 		event_peer: string &log &optional;
 		expire: bool &default=F;
@@ -55,10 +58,15 @@ export {
 @endif
 
 	# workers will keep known_scanners until manager sends m_w_remove_scanner event
-	# when manager calls known_scanners_inactive event
-
+	# when manager calls known_scanners_inactive event. The &read_expire is a
+	# safety net (matched to the manager's own expiry): a membership test on each
+	# connection from an active scanner refreshes it, so only entries orphaned by
+	# a missed m_w_remove_scanner (or a late-joining worker) eventually clear,
+	# instead of growing unbounded forever.
 @if ( Cluster::is_enabled() && Cluster::local_node_type() != Cluster::MANAGER )
-	global known_scanners: table[addr] of scan_info;
+	# 1 day matches the manager's known_scanners_create_expire (which is defined
+	# inside the manager-only block above, so it is not in scope here).
+	global known_scanners: table[addr] of scan_info &read_expire=1 day;
 @endif
 
 	type conn_info: record {
@@ -92,15 +100,55 @@ export {
 
 	const never_drop_nets: set[subnet] &redef;
 
+	# Your own authorised scanners. The drop policy does not mail about them.
+	const scan_hosts: set[addr] = { } &redef;
+
+	# Exemptions a site decides at run time (for example from a feed it
+	# maintains elsewhere). A handler that breaks exempts the address:
+	#
+	#	hook Scan::exempt_source(orig: addr)
+	#		{ if ( orig in My::cdn_ranges ) break; }
+	#
+	# exempt_source: the address is never treated as a scanner.
+	# exempt_hot_subnet: the address never makes its subnet "hot".
+	global exempt_source: hook(orig: addr);
+	global exempt_hot_subnet: hook(orig: addr);
+
+	# Master switch for the drop policy (scan-policy-drop.zeek). When F,
+	# that policy adds no actions (no ACTION_DROP, no ACTION_EMAIL) even if it
+	# is loaded; detection and logging are unaffected. An option, so it can
+	# also be flipped at runtime through the Config framework.
+	option enable_drop_policy = T;
+
 	# TODO: Whether to consider UDP "connections" for scan detection.
 	# Can lead to false positives due to UDP fanout from some P2P apps.
 	const suppress_UDP_scan_checks = F &redef;
-	global whitelist_subnet: set[subnet] &backend=Broker::MEMORY;
-	global whitelist: set[addr] &backend=Broker::MEMORY;
+	# Populated by scan-inputs.zeek (Input framework) and, when the cluster is
+	# enabled, kept in sync via its explicit Cluster::publish(m_w_*_ip/subnet)
+	# fan-out to the proxies. The deprecated &backend=Broker::MEMORY auto-sync is
+	# rejected by the ZeroMQ backend, so it is dropped here.
+	global whitelist_subnet: set[subnet];
+	global whitelist: set[addr];
 } # end of export
 
 export {
 	global Scan::m_w_add_scanner: event(ss: scan_info);
+	# Proxy -> workers: a scanner the proxy already knows, re-announced because
+	# a worker forwarded its traffic, i.e. that worker missed the one-time
+	# m_w_add_scanner (it restarted or joined late). A separate event so the
+	# side effects of a first announcement (conn-history's notices) do not
+	# repeat on every worker.
+	global Scan::m_w_known_scanner: event(ss: scan_info);
+	# At most one re-announcement per scanner per this interval; also none in
+	# the first interval after detection, while probes forwarded before the
+	# original announcement reached the workers are still arriving.
+	const reannounce_interval = 1 min &redef;
+	# Proxies: when each scanner was last announced or re-announced (the
+	# proxy's clock; proxies read no packets, so this is wall-clock time).
+	# The expiry only bounds the table; the rate limit is an explicit check.
+	global last_announced: table[addr] of time &create_expire=1 hr;
+	# Workers: add an announced scanner and hand over its worker_stats.
+	global learn_scanner: function(ss: scan_info);
 	global Scan::potential_scanner: event(ci: conn_info, established: bool,
 	    reverse: bool, filtrator: string);
 	global Scan::m_w_update_scanner: event(ip: addr, status_flag: bool);
@@ -130,25 +178,23 @@ function get_subnet(ip: addr):subnet
         return scanner_subnet;
 }
 
+#@if ( Cluster::is_enabled() )
 
-@if ( Cluster::is_enabled() )
-
-@if ( Cluster::local_node_type() == Cluster::MANAGER )
-event zeek_init()
-{
-	Broker::auto_publish(Cluster::worker_topic, Scan::m_w_add_scanner);
-	Broker::auto_publish(Cluster::worker_topic, Scan::m_w_remove_scanner);
-	Broker::auto_publish(Cluster::worker_topic, Scan::m_w_update_scanner);
-}
-@else
-event zeek_init()
-{
-	Broker::auto_publish(Cluster::manager_topic, Scan::potential_scanner);
-	Broker::auto_publish(Cluster::manager_topic, Scan::w_m_update_scanner);
-}
-@endif
-
-@endif
+#@if ( Cluster::local_node_type() == Cluster::MANAGER )
+#event zeek_init()
+#{
+#	Cluster::publish(Cluster::worker_topic, Scan::m_w_add_scanner, Scan::sii);
+#	Cluster::publish(Cluster::worker_topic, Scan::m_w_remove_scanner, ip1);
+#	Cluster::publish(Cluster::worker_topic, Scan::m_w_update_scanner, Scan::sii);
+#}
+#@else
+#event zeek_init()
+#{
+#	Cluster::publish(Cluster::manager_topic, Scan::potential_scanner, Scan::cii, flag, flag, blah);
+#	Cluster::publish(Cluster::manager_topic, Scan::w_m_update_scanner, Scan::sii);
+#}
+#@endif
+#@endif
 
 # Checks if a perticular connection is already blocked and managed by netcontrol
 # and catch-and-release. If yes, we don't process this connection any-further in the

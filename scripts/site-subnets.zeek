@@ -24,7 +24,11 @@ export {
 	};
 
 	global subnet_table: table[subnet] of subnet_Val = table() &redef;
-	global subnet_feed = "/YURT/feeds/BRO-feeds/LBL-subnets.csv-LATEST_BRO" &redef;
+	# Path to your site's allocated-subnet feed. Empty means "no feed": the
+	# input table is not registered at all and LandMine stays inert (it cannot
+	# tell an unallocated address from an allocated one without this).
+	# See docs/CONFIGURATION.md for the expected file format.
+	global subnet_feed = "" &redef;
 
 	# flag to make sure LandMine doesn't activate until
 	# subnet_feed is fully read  - 2021-02-25 ash
@@ -82,6 +86,9 @@ function expire_allocated_cache(t: set[subnet], idx: subnet): interval
 
 event reporter_warning(t: time, msg: string, location: string)
 {
+	if ( subnet_feed == "" )
+		return;
+
 	local file_pat = fmt("%s\/Input::READER_ASCII", subnet_feed);
 
 	if ( file_pat in msg ) {
@@ -129,7 +136,6 @@ event Input::end_of_data(name: string, source: string)
 	if ( source != subnet_feed )
 		return;
 
-	print fmt("digested  %s records in subnet_table", |Scan::subnet_table|);
 	if ( subnet_feed in source ) {
 		#print fmt ("1. name is %s source is %s", name, source);
 		#print fmt("2. digested  %s records in %s",|Scan::subnet_table|, source);
@@ -174,6 +180,11 @@ event Input::end_of_data(name: string, source: string)
 
 event zeek_init() &priority=10
 {
+	# No feed configured: skip registration entirely rather than let the
+	# input framework warn about a file that was never meant to exist.
+	if ( subnet_feed == "" )
+		return;
+
 	Input::add_table([
 	    $source=subnet_feed,
 	    $name="scan_subnet_table",

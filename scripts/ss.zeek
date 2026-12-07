@@ -11,8 +11,8 @@ export {
 	# status and statistics
 
 	global LOGGING_TIME = 60 mins; # 60 mins ;
-	global _max_expire_time = 4 hrs; # 1 day ;
-	global _worker_time = 10 mins; # 1 day ;
+	global _max_expire_time = 1 day ;
+	global _worker_time = 10 mins ; # 1 day ;
 
 	type log_state: enum {
 		DETECT,
@@ -27,10 +27,10 @@ export {
 		state: log_state &default=DETECT;
 		#status: bool &default=F ;
 		#sport: port &log &optional ;
-		detection: string &log &optional &default="";
-		start_ts: time &log &optional &default=double_to_time(0.0);
-		end_ts: time &log &optional &default=double_to_time(0.0);
-		detect_ts: time &log &optional &default=double_to_time(0.0);
+		detection: string &log &default="";
+		start_ts: time &log &default=double_to_time(0.0);
+		end_ts: time &log &default=double_to_time(0.0);
+		detect_ts: time &log &default=double_to_time(0.0);
 		total_conn: count &default=0 &log;
 		#hosts: set[addr] &log &optional ;
 		hosts: opaque of cardinality &default=hll_cardinality_init(0.1, 0.999);
@@ -43,6 +43,13 @@ export {
 	global worker_stats: table[addr] of scan_stats = table()
 	    &create_expire=_worker_time &expire_func=expire_worker_stats;
 
+	# Despite the name, manager_stats lives on the PROXIES (standalone: the one
+	# node), not the manager. Workers send each scanner's worker_stats with
+	# publish_hrw to the proxy that owns the scanner's /24
+	# (aggregate_scan_stats); that proxy merges them here and
+	# report_manager_stats writes scan_summary.log every LOGGING_TIME. The
+	# manager only receives the log lines (as logger, or via the logger).
+	# The names are kept for compatibility.
 	global report_manager_stats: function(t: table[addr] of scan_stats, idx: addr)
 	    : interval;
 	global manager_stats: table[addr] of scan_stats = table() &create_expire=20 secs
@@ -57,13 +64,13 @@ export {
 		ts: time &default=network_time() &log;
 		scanner: addr &log;
 		state: log_state &log &default=DETECT;
-		detection: string &log &optional &default="";
-		start_ts: time &log &optional &default=double_to_time(0.0);
-		end_ts: time &log &optional &default=double_to_time(0.0);
-		detect_ts: time &log &optional &default=double_to_time(0.0);
+		detection: string &log &default="";
+		start_ts: time &log &default=double_to_time(0.0);
+		end_ts: time &log &default=double_to_time(0.0);
+		detect_ts: time &log &default=double_to_time(0.0);
 		detect_latency: interval &log &optional;
-		total_conn: count &default=0 &log &optional;
-		total_hosts_scanned: count &default=0 &log &optional;
+		total_conn: count &default=0 &log ;
+		total_hosts_scanned: count &default=0 &log ;
 
 		# computed value no need to store
 		duration: interval &log &optional;
@@ -79,20 +86,27 @@ export {
 	global log_scan_summary: function(ss: scan_stats, state: log_state);
 	global aggregate_scan_stats: event(ss: scan_stats);
 
-	# Used for distance calculations
-	global local_ip: addr = 128.3.0.0 &redef;
+	# Reference point for the scanner-distance calculation in scan_summary.log.
+	# Overwritten at zeek_init() with this host's own address; redef it if the
+	# sensor's address is not representative of the site you are protecting.
+	global local_ip: addr = 0.0.0.0 &redef;
+
+	# If T, replace local_ip at startup with this host's own IPv4 address
+	# (resolved asynchronously via DNS). Set F to pin local_ip -- e.g. in
+	# tests, where the async result would make scan_summary's distance column
+	# depend on the host and on when the lookup returns.
+	global resolve_local_ip = T &redef;
 }
 
 event zeek_init()
 {
+	if ( ! resolve_local_ip )
+		return;
+
 	when ( local myaddrs = lookup_hostname(gethostname()) ) {
 		for ( ip in myaddrs ) {
 			if ( is_v4_addr(ip) ) {
 				Scan::local_ip = ip;
-				local myloc = lookup_location(Scan::local_ip);
-				if ( myloc?$city ) {
-					print fmt("Using %s, %s as local location", myloc$city, myloc$region);
-				}
 				break;
 			}
 		}
@@ -130,8 +144,12 @@ function Scan::expire_worker_stats(t: table[addr] of scan_stats, idx: addr)
 }
 @endif
 
+# &priority=-5 so this runs AFTER check-scan.zeek's connection_state_remove has
+# had a chance to add the origin to scan_candidates (both are default-loaded, and
+# ss.zeek loads first, so without the lower priority the guard below would drop
+# each scanner's first scan-like connection).
 @if ( ( Cluster::is_enabled() && Cluster::local_node_type() == Cluster::WORKER ) || ( ! Cluster::is_enabled() ) )
-event connection_state_remove(c: connection)
+event connection_state_remove(c: connection) &priority=-5
 {
 	local orig = c$id$orig_h;
 	local resp = c$id$resp_h;
@@ -140,8 +158,12 @@ event connection_state_remove(c: connection)
 	if ( orig in Site::local_nets )
 		return;
 
-	#if (orig !in scan_candidates)
-	#	return ;
+	# Only accumulate per-source stats for scan candidates (origins that passed
+	# filteration). Without this, worker_stats grew one entry + HLL for every
+	# external IP the sensor ever saw. total_conn/total_hosts therefore count
+	# scan-like connections, which is what scan_summary reports on.
+	if ( orig !in scan_candidates )
+		return;
 
 	if ( orig !in worker_stats ) {
 		local ss: scan_stats;
@@ -198,7 +220,11 @@ event Scan::aggregate_scan_stats(ss: scan_stats)
 		manager_stats[orig]$scanner = orig;
 		manager_stats[orig]$start_ts = ss$start_ts;
 		manager_stats[orig]$end_ts = ss$end_ts;
-		manager_stats[orig]$detect_ts = ss$end_ts;
+		# The actual detection instant recorded by add_to_known_scanners, not the
+		# last-seen connection time. known_scanners[orig] is guaranteed present
+		# (the early return above). This makes detect_latency = detect_ts -
+		# start_ts a real time-to-detect instead of, effectively, the duration.
+		manager_stats[orig]$detect_ts = known_scanners[orig]$detect_ts;
 	#manager_stats[orig]$hosts=set() ;
 	}
 

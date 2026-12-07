@@ -8,7 +8,16 @@ export {
 	};
 
 	global hot_subnets: table[subnet] of set[addr] &create_expire=7days;
-	global hs: set[subnet] &backend=Broker::MEMORY &create_expire=7days;
+
+	# `hs` is the set of currently-hot subnets. filterate_SubnetKnock reads it on
+	# the workers, but a subnet only becomes hot on the proxy that owns it (HRW).
+	# The former &backend=Broker::MEMORY auto-sync is deprecated and rejected by
+	# the ZeroMQ backend, so we replace it with an &on_change hook that fans each
+	# newly-hot subnet out to the workers via an explicit Cluster::publish (the
+	# same manager/proxy->worker pattern as Scan::m_w_add_scanner).
+	global Scan::hs_changed: function(s: set[subnet], tpe: TableChange, idx: subnet);
+	global Scan::m_w_add_hot_subnet: event(s: subnet) &is_used;
+	global hs: set[subnet] &create_expire=7days &on_change=Scan::hs_changed;
 	global hot_subnets_idx: table[subnet] of count &create_expire=7days;
 
 	global hot_subnets_threshold: vector of count = { 10, 25, 100, 200, 255, 500,
@@ -21,6 +30,24 @@ export {
 	global check_subnet_threshold: function(v: vector of count, idx: table[subnet] of
 	    count, orig: subnet, n: count): bool;
 }
+
+# Fired whenever `hs` changes. On the proxy that just marked a subnet hot (a
+# genuinely new element), publish it to the workers so their SubnetKnock filter
+# can see it. Worker-side adds arrive via Scan::m_w_add_hot_subnet and are not
+# re-published (the node-type guard prevents a publish loop). Standalone runs
+# hit neither branch. Uses a runtime `if` per the clusterize guidance rather
+# than @if inside a function body.
+function Scan::hs_changed(s: set[subnet], tpe: TableChange, idx: subnet)
+	{
+	if ( tpe == TABLE_ELEMENT_NEW && Cluster::is_enabled() &&
+	     Cluster::local_node_type() == Cluster::PROXY )
+		Cluster::publish(Cluster::worker_topic, Scan::m_w_add_hot_subnet, idx);
+	}
+
+event Scan::m_w_add_hot_subnet(s: subnet)
+	{
+	add hs[s];
+	}
 
 function check_subnet_threshold(v: vector of count, idx: table[subnet] of count,
     orig: subnet, n: count): bool
@@ -48,10 +75,9 @@ function Scan::AddHotSubnet(orig: addr)
 	if ( orig in Scan::ignore_hot_subnets )
 		return;
 
-@ifdef ( YURT::NEVER_DROP_NETS )
-	if ( orig in YURT::NEVER_DROP_NETS )
+	# A site's own exemptions (see Scan::exempt_hot_subnet in scan-base.zeek).
+	if ( ! hook Scan::exempt_hot_subnet(orig) )
 		return;
-@endif
 
 	event Scan::evHotSubnet(orig);
 	}
@@ -64,11 +90,6 @@ function Scan::AddHotSubnet(orig: addr)
 #
 #	if (c$id$orig_h in Scan::ignore_hot_subnets)
 #		return;
-#
-#@ifdef (YURT::NEVER_DROP_NETS)
-#	if (c$id$orig_h in YURT::NEVER_DROP_NETS)
-#		return;
-#@endif
 #
 #        local id = c$id;
 #        local service = id$resp_p;
@@ -107,7 +128,6 @@ event Scan::evHotSubnet(ip: addr)
 		}
 
 	add hot_subnets[scanner_subnet][ip];
-	add hs[scanner_subnet];
 
 	local n = |hot_subnets[scanner_subnet]|;
 
@@ -117,6 +137,13 @@ event Scan::evHotSubnet(ip: addr)
 
 	if ( result )
 		{
+		# Only mark the subnet hot once it actually crosses a threshold, so `hs`
+		# membership matches isHotSubnet() (hot_subnets_idx >= 1). Previously the
+		# add was unconditional -- flipping the worker-side SubnetKnock filter and
+		# publishing the subnet up to 9 scanners early (check_SubnetKnock re-gated
+		# on isHotSubnet, so no false NOTICE, but the traffic was wasted).
+		add hs[scanner_subnet];
+
 		local _msg = fmt("%s has %s scanners originating from it", scanner_subnet, n);
 		NOTICE([ $note=HotSubnet, $src=ip, $msg=fmt("%s", _msg) ]);
 		}

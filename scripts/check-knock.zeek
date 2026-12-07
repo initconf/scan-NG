@@ -1,6 +1,6 @@
 # module to build network profile for scan detection
 # this module builds the 'ground-truth' ie prepares the list
-# legit LBNL servers and ports based on incoming SF.
+# legit local servers and ports based on incoming SF.
 # premise: if external IP connecting to something not in this list
 # is likely a scan if (1) incoming connections meet fanout criteria
 
@@ -52,6 +52,9 @@ export {
 		52311/tcp,
 	} &redef;
 
+	option knock_skip_services: set [port] = {};
+
+
 	#redef knock_high_threshold_ports += { 113/tcp, 636/tcp, 135/tcp, 139/tcp, 17500/tcp, 18457/tcp,
 	#                                3268/tcp, 3389/tcp, 3832/tcp, 389/tcp,
 	#                                4242/tcp, 443/tcp, 445/tcp, 52311/tcp, 5900/tcp,
@@ -65,10 +68,6 @@ export {
 	    : interval;
 	global likely_scanner: table[addr, port] of set[addr] = table() &read_expire=1 day; # &synchronized ;
 
-	global c_likely_scanner: table[addr, port] of opaque of cardinality
-	    &default=function(a: addr, p: port): opaque of cardinality {
-		return hll_cardinality_init(0.1, 0.99);
-	} &read_expire=1 day;
 
 	global HIGH_THRESHOLD_LIMIT = 12 &redef;
 	global MED_THRESHOLD_LIMIT = 5 &redef;
@@ -77,7 +76,8 @@ export {
 	global COMMUTE_DISTANCE = 320 &redef;
 
 	# automated_exceptions using input-framework
-	global ipportexclude_file = "/YURT/feeds/BRO-feeds/knockknock.exceptions" &redef;
+	# Feed of host:port pairs exempt from KnockKnock. Empty disables it.
+	global ipportexclude_file = "" &redef;
 
 	type ipportexclude_Idx: record {
 		exclude_ip: addr;
@@ -122,13 +122,11 @@ function check_knockknock_scan(orig: addr, d_port: port, resp: addr): bool
 	local high_threshold_flag = F;
 	local medium_threshold_flag = F;
 	local usual_threshold_flag = F;
-	local ultra_low_threshold_flag = F;
 
 	# code and heuristics of to determine if orig is inface a scanner
 
 	# gather geoip distance
 	local orig_loc = lookup_location(orig);
-	local resp_loc = lookup_location(resp);
 
 	local distance = 0.0;
 	distance = haversine_distance_ip(orig, resp);
@@ -145,16 +143,18 @@ function check_knockknock_scan(orig: addr, d_port: port, resp: addr): bool
 
 	local nnote: Notice::Type = KnockKnockScan;
 
-	if (isHotSubnet(orig))
-	{
-		#ultra_low_threshold_flag = T;
-		#nnote = SubnetKnock;
-		local a = 0 ;
-	}
+	# NB: an "ultra-low threshold" escalation for hosts already in a hot subnet
+	# was sketched here but never implemented (the flag was only ever F). Hot-
+	# subnet members are handled by SubnetKnock instead; the dead stub was removed.
 
 	# if driving distance, we raise the block threshold
-	# 6 hours - covers tahoe and Yosemite from berkeley
-	if ( distance < COMMUTE_DISTANCE ) {
+	# 6 hours - covers a long weekend away from the office.
+	# distance >= 0: haversine_distance_ip returns -1 when the origin can't be
+	# geolocated. Those hosts (often foreign / bulletproof) must NOT be treated as
+	# "nearby and probably legit" -- that raised the bar to 12 hosts for exactly
+	# the sources we know least about. Leave the flag off so the normal (lower)
+	# threshold applies.
+	if ( distance >= 0 && distance < COMMUTE_DISTANCE ) {
 		high_threshold_flag = T;
 	}
 
@@ -195,16 +195,12 @@ function check_knockknock_scan(orig: addr, d_port: port, resp: addr): bool
 	local d_val = 0;
 
 	if ( orig !in Scan::known_scanners ) {
-		if ( enable_big_tables ) {
-			d_val = |likely_scanner[orig, d_port]|;
-		} else {
-			d_val = double_to_count(hll_cardinality_estimate(c_likely_scanner[orig,
-			    d_port]));
-		}
-
-		if ( d_val == HIGH_THRESHOLD_LIMIT && high_threshold_flag ) {
+		# Exact in both modes (see check_KnockKnockScan for the cap).
+		d_val = |likely_scanner[orig, d_port]|;
+		# >= not ==: re-firing is harmless (known_scanners dedups).
+		if ( d_val >= HIGH_THRESHOLD_LIMIT && high_threshold_flag ) {
 			result = T;
-		} else if ( d_val == MED_THRESHOLD_LIMIT && medium_threshold_flag ) {
+		} else if ( d_val >= MED_THRESHOLD_LIMIT && medium_threshold_flag ) {
 			result = T;
 		} else if ( d_val >= LOW_THRESHOLD_LIMIT
 		    && ! high_threshold_flag
@@ -212,9 +208,6 @@ function check_knockknock_scan(orig: addr, d_port: port, resp: addr): bool
 			result = T;
 		}
 	}
-
-	if (ultra_low_threshold_flag)
-		result = T;
 
 	if ( result ) {
 		# make sure there is country code
@@ -232,7 +225,7 @@ function check_knockknock_scan(orig: addr, d_port: port, resp: addr): bool
 	return result;
 }
 
-#check_knockknock_scan: 222.85.138.75, 3128/tcp, 131.243.192.47, 1463019177.63643, 1463019216.164206 - DETECTED
+#check_knockknock_scan: 222.85.138.75, 3128/tcp, 192.0.2.47, 1463019177.63643, 1463019216.164206 - DETECTED
 #1463019177.636430 error in ./.././check-knock.bro, line 199: value used but not set (Scan::add_to_known_scanners)
 #1463019177.636430 error in ./.././check-knock.bro, line 250: no such index (Scan::known_scanners[Scan::orig])
 #1463019177.636430 error in ./.././check-knock.bro, line 251: no such index (Scan::known_scanners[Scan::orig])
@@ -260,22 +253,21 @@ function check_KnockKnockScan(cid: conn_id, established: bool, reverse: bool): b
 	if ( get_port_transport_proto(cid$resp_p) != tcp )
 		return F;
 
-	# memory optimizations
-	if ( enable_big_tables ) {
-		if ( [orig, d_port] !in likely_scanner ) {
-			likely_scanner[orig, d_port] = set();
-		}
+	# Count distinct targets exactly. KnockKnock only compares the count with its
+	# thresholds (at most HIGH_THRESHOLD_LIMIT), and at that count every branch
+	# fires, so by default the set stops growing there: exact where it matters,
+	# at most HIGH_THRESHOLD_LIMIT addresses per (scanner, port). A HyperLogLog
+	# was used before; its ~10% error could read 12 hosts as 11 and miss the
+	# scanner. enable_big_tables=T keeps the uncapped set.
+	if ( [orig, d_port] !in likely_scanner ) {
+		likely_scanner[orig, d_port] = set();
+	}
 
-		if ( resp !in likely_scanner[orig, d_port] ) {
-			add likely_scanner[orig, d_port][resp];
-		}
-	} else {
-		if ( [orig, d_port] !in c_likely_scanner ) {
-			local cp: opaque of cardinality = hll_cardinality_init(0.1, 0.99);
-			c_likely_scanner[orig, d_port] = cp;
-		}
-
-		hll_cardinality_add(c_likely_scanner[orig, d_port], resp);
+	local knock_cap = max_count(HIGH_THRESHOLD_LIMIT,
+	    max_count(MED_THRESHOLD_LIMIT, LOW_THRESHOLD_LIMIT));
+	if ( resp !in likely_scanner[orig, d_port]
+	    && ( enable_big_tables || |likely_scanner[orig, d_port]| < knock_cap ) ) {
+		add likely_scanner[orig, d_port][resp];
 	}
 
 	result = check_knockknock_scan(orig, d_port, resp);
@@ -303,6 +295,10 @@ function filterate_KnockKnockScan(c: connection, darknet: bool): string
 	local resp = c$id$resp_h;
 	local d_port = c$id$resp_p;
 	local s_port = c$id$orig_p;
+
+	# 2025-08-13 - for windows update 7680/tcp
+	if (d_port in knock_skip_services)
+		return "";
 
 	# internal host scanning handled seperately
 	if ( Site::is_local_addr(c$id$orig_h) )
@@ -346,7 +342,7 @@ function filterate_KnockKnockScan(c: connection, darknet: bool): string
 		return "";
 	}
 
-	# if ever a SF a LBL host on this port - ignore the orig completely
+	# if ever a SF to a local host on this port - ignore the orig completely
 	if ( resp in Site::host_profiles && d_port in Site::host_profiles[resp] )
 		return "";
 
@@ -363,6 +359,9 @@ function filterate_KnockKnockScan(c: connection, darknet: bool): string
 
 event zeek_init()
 {
+	if ( ipportexclude_file == "" )
+		return;
+
 	Input::add_table([
 	    $source=ipportexclude_file,
 	    $name="ipportexclude",

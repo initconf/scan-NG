@@ -1,6 +1,6 @@
 # module to build network profile for scan detection 
 # this module builds the 'ground-truth' ie prepares the list 
-# legit LBNL servers and ports based on incoming SF.
+# legit local servers and ports based on incoming SF.
 # premise: if external IP connecting to something not in this list
 # is likely a scan if (1) incoming connections meet fanout criteria 
 
@@ -185,7 +185,7 @@ function check_knockknock_port(orig: addr, d_port: port, resp: addr): bool
 	#distance = get_haversine_distance(orig, resp);
 
 	# if driving distance, we raise the block threshold
-	# 6 hours - covers tahoe and Yosemite from berkeley
+	# 6 hours - covers a long weekend away from the office
 	if ( distance < COMMUTE_DISTANCE ) {
 		high_threshold_flag = F;
 	}
@@ -348,7 +348,7 @@ function filterate_KnockKnockPort(c: connection, darknet: bool): string
 		}
 	}
 
-	# if ever a SF a LBL host on this port - ignore the orig completely 
+	# if ever a SF to a local host on this port - ignore the orig completely 
 	if ( resp in Site::host_profiles && d_port in Site::host_profiles[resp] )
 		return "";
 

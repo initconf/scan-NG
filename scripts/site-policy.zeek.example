@@ -1,0 +1,121 @@
+##! Site policy template for scan-NG.
+##!
+##! scan-NG deliberately ships with NO site-specific policy: every site's
+##! address space, scanners and tolerated services are different. This file is
+##! a commented skeleton of the knobs that matter in practice. Copy it, fill in
+##! your own values, and load it AFTER the package:
+##!
+##!     cp site-policy.zeek.example site-policy.zeek
+##!     # then, in local.zeek:
+##!     @load scan-NG/scripts
+##!     @load ./site-policy.zeek
+##!
+##! Everything below is optional. scan-NG runs without any of it; each entry
+##! only reduces false positives for a pattern specific to your network.
+##!
+##! Addresses used as examples come from the documentation ranges
+##! (RFC 5737 192.0.2.0/24, RFC 3849 2001:db8::/32) and must be replaced.
+
+module Scan;
+
+# ---------------------------------------------------------------------------
+# 1. Your address space  (REQUIRED for scan-NG to be useful)
+# ---------------------------------------------------------------------------
+# Every heuristic is built on the inbound/outbound distinction, which Zeek
+# derives from Site::local_nets. If you already set this in local.zeek (the
+# usual arrangement) leave this block commented out.
+#
+#redef Site::local_nets += {
+#	192.0.2.0/24,
+#	[2001:db8::]/32,
+#};
+
+# Networks that are not yours but are adjacent/trusted (peer institutions,
+# upstream router interfaces). scan-config.zeek folds these into
+# Scan::never_drop_nets automatically.
+#
+#redef Site::neighbor_nets += {
+#	192.0.2.128/25,		# peer institution
+#};
+
+# ---------------------------------------------------------------------------
+# 2. Your own scanners
+# ---------------------------------------------------------------------------
+# Authorised vulnerability scanners look exactly like attackers to every
+# heuristic here. List them or you will page yourself nightly.
+#
+#redef Scan::scan_hosts += {
+#	192.0.2.10,
+#	192.0.2.11,
+#};
+#
+#redef Scan::skip_scan_sources += Scan::scan_hosts;
+
+# Infrastructure that legitimately fans out across your network: monitoring
+# pollers, DNS resolvers, inventory agents, patch servers, mail relays.
+#
+#redef Scan::skip_scan_sources += {
+#	192.0.2.20,		# monitoring poller
+#	192.0.2.21,		# inventory agent
+#	[2001:db8::53],		# recursive resolver
+#};
+
+# Whole networks never to treat as a scan source (e.g. a partner site, or a
+# search-engine crawler range you have decided to trust wholesale).
+#
+#redef Scan::skip_scan_nets += {
+#	192.0.2.0/24,
+#};
+
+# ---------------------------------------------------------------------------
+# 3. Networks never to act against
+# ---------------------------------------------------------------------------
+# Consulted by the drop policy (see scan-policy-drop.zeek). A host in
+# one of these still generates a NOTICE; it is just never blocked. Put your own
+# space here, plus anything whose loss would hurt more than the scan does:
+# business-critical SaaS, CDN ranges fronting your own sites, DR infrastructure.
+#
+#redef Scan::never_drop_nets += {
+#	192.0.2.0/24,		# our own space
+#	198.51.100.0/24,	# DR site
+#};
+
+# ---------------------------------------------------------------------------
+# 4. Services to tolerate
+# ---------------------------------------------------------------------------
+# Local services with naturally high fan-in: a patch-management relay or
+# license server that every desktop polls will otherwise look like a scan
+# target, and the pollers like scanners.
+#
+#redef Scan::skip_dest_server_ports += {
+#	[192.0.2.30, 52311/tcp],	# endpoint-management relay
+#};
+
+# Ports below 1024 that your users legitimately reach out to in bulk; these are
+# exempted from LowPortTrolling only.
+#
+#redef Scan::troll_skip_service += {
+#	143/tcp,	# IMAP
+#	587/tcp,	# submission
+#	443/tcp,	# https
+#	636/tcp,	# ldaps
+#	993/tcp,	# imaps
+#	110/tcp,	# pop3
+#};
+
+# Ports to ignore for OUTBOUND (local -> remote) traffic only. Useful for
+# proxies and crawlers you run yourself.
+#
+#redef Scan::skip_outbound_services += {
+#	3128/tcp,
+#	80/tcp,
+#	8080/tcp,
+#};
+
+# Ports Zeek should treat as server ports when deciding connection direction.
+# Add any non-standard service you run.
+#
+#redef likely_server_ports += {
+#	3306/tcp,
+#	88/tcp,
+#};

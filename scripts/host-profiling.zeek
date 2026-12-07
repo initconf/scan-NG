@@ -43,27 +43,15 @@ function log_host_profiles(cid: conn_id)
 	Log::write(Site::host_open_ports_LOG, info);
 }
 
-#@if ( Cluster::is_enabled() )
-#@load base/frameworks/cluster
-#redef Cluster::manager2worker_events += /Site::m_w_add_host_profiles/;
-#redef Cluster::worker2manager_events += /Site::w_m_new_host_profile/;
-#@endif
+# (Removed: two startup zeek_init handlers that published an uninitialized
+# `global cid: conn_id` at init -- inserting a bogus 0.0.0.0 host profile on every
+# node and logging a garbage row. Real profiling is driven by
+# connection_established below.)
 
-@if ( Cluster::is_enabled() )
 
-@if ( Cluster::local_node_type() == Cluster::MANAGER )
-event zeek_init()
-{
-	Broker::auto_publish(Cluster::worker_topic, Site::m_w_add_host_profiles);
-}
-@else
-event zeek_init()
-{
-	Broker::auto_publish(Cluster::manager_topic, Site::w_m_new_host_profile);
-}
-@endif
 
-@endif
+
+
 
 function add_to_host_profile_cache(cid: conn_id)
 {
@@ -87,7 +75,11 @@ function add_to_host_profile_cache(cid: conn_id)
 		#print fmt ("%s has services on %s", resp, _services) ;
 
 @if ( Cluster::is_enabled() )
-		event Site::w_m_new_host_profile(cid);
+		# Must be an explicit publish: a bare `event` only fires locally, and
+		# the w_m handler exists only on the manager.
+		Cluster::publish(Cluster::manager_topic, Site::w_m_new_host_profile, cid);
+@else
+		log_host_profiles(cid);
 @endif
 	}
 }
@@ -108,7 +100,7 @@ event Site::w_m_new_host_profile(cid: conn_id)
 		add host_profiles[resp][d_port];
 		log_host_profiles(cid);
 	}
-	event Site::m_w_add_host_profiles(cid);
+	Cluster::publish(Cluster::worker_topic, Site::m_w_add_host_profiles, cid);
 }
 @endif
 

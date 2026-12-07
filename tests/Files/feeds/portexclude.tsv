@@ -1,0 +1,3 @@
+#fields	skip_port	t	comment
+2323	tcp	# test: scanner A port
+1094	tcp	# test: unrelated

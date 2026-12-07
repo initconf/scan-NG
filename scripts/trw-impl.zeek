@@ -54,7 +54,7 @@ export {
 # Set of remote hosts that have been successfully accessed by local hosts.
 global friendly_remotes: set[addr] &read_expire=30 mins;
 
-# Set of local honeypot hosts - for internal use at LBL.
+# Set of local honeypot hosts.
 global honeypot: set[addr];
 
 # Approximate solutions for upper and lower thresholds.

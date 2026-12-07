@@ -11,7 +11,7 @@ redef Scan::activate_Backscatter = T;
 redef Scan::activate_LandMine = T;
 redef Scan::activate_LowPortTrolling = T;
 redef Scan::activate_AddressScan = T;
-redef Scan::activate_PortScan = T;
+# PortScan removed from scan-ng: it detected nothing (see docs/DETECTORS.md).
 redef TRW::use_TRW_algorithm = F;
 
 ## Important to configure for Landmine detection
@@ -38,35 +38,39 @@ redef Scan::ignore_landmine_ports: set[port] = {
 ## file looks as follows (tab seperated)
 # 	Example
 #	#fields Network Gateway Enclaves        Use
-#	128.3.2.0/24    128.3.2.1       LBL     Research group
+#	192.0.2.0/24    192.0.2.1       CAMPUS  Research group
 
 @ifndef ( Scan::subnet_feed )
 @load ./site-subnets.zeek
 @endif
 
-redef Scan::subnet_feed = "/YURT/feeds/BRO-feeds/LBL-subnets.csv-LATEST_BRO";
+# Point this at your own allocated-subnet feed to enable LandMine, e.g.
+#redef Scan::subnet_feed = "/path/to/feeds/site-subnets.csv";
+redef Scan::subnet_feed = "";
 
 ################
 ## Input files - Whitelist IP and Subnets file
 # 	Example Header and 1st row - whitelist.scan
 #	#fields ip      comment
-#	1.2.1.1       	a scanning ip addres
+#	192.0.2.1       	a scanning ip addres
 # 	Example Header and 1st row - subnet-whitelist.scan
 #	#fields nets    comment
-#	15.5.5.5/32     NO scanning from EDU
+#	192.0.2.5/32     NO scanning from EDU
 ################
 
-#redef Scan::whitelist_ip_file = "/YURT/feeds/BRO-feeds/ip-whitelist.scan" ;
-#redef Scan::whitelist_subnet_file = "/YURT/feeds/BRO-feeds/subnet-whitelist.scan" ;
+#redef Scan::whitelist_ip_file = "/path/to/feeds/ip-whitelist.scan";
+#redef Scan::whitelist_subnet_file = "/path/to/feeds/subnet-whitelist.scan";
 
 ## KnockKnockScan whitelist file
 #	File to whitelist known hosts and services in order to prevent
 # 	FP due to sticky configurations of hosts/Laptops which move around
 #	Example header and 1st row :
 #	#fields exclude_ip      exclude_port    t       comment
-#	11.3.2.5  123	tcp     example comment
+#	192.0.2.7  123	tcp     example comment
 
-redef ipportexclude_file = "/YURT/feeds/BRO-feeds/knockknock.exceptions";
+# Point this at your own KnockKnock exception feed to enable it, e.g.
+#redef ipportexclude_file = "/path/to/feeds/knockknock.exceptions";
+redef ipportexclude_file = "";
 
 ################
 ### scan-summary.bro config
@@ -147,7 +151,9 @@ redef Scan::suppress_UDP_scan_checks = T;
 
 # skip
 
-redef Scan::portexclude_file = "/YURT/feeds/BRO-feeds/scan-portexclude";
+# Point this at your own port-exclusion feed to enable it, e.g.
+#redef Scan::portexclude_file = "/path/to/feeds/scan-portexclude";
+redef Scan::portexclude_file = "";
 
 redef skip_outbound_services += {
 	#22/tcp,
@@ -217,8 +223,10 @@ redef Scan::skip_scan_sources += {
 redef Scan::skip_scan_nets += { };
 
 # List of well known local server/ports to exclude for scanning purposes.
-redef Scan::skip_dest_server_ports: set[addr, port] += {
-};
+# Add your own high-fan-in local services here so they are not mistaken for
+# scan targets, e.g. a patch-management relay that every desktop polls:
+#	[192.0.2.10, 52311/tcp],	# endpoint-management relay
+redef Scan::skip_dest_server_ports: set[addr, port] += { };
 
 redef Scan::never_drop_nets += {
 	Site::neighbor_nets
@@ -226,8 +234,3 @@ redef Scan::never_drop_nets += {
 redef can_drop_connectivity = T;
 redef dont_drop_locals = T &redef;
 
-event zeek_done()
-{
-#print fmt ("high thresh ports: %s", Scan::knock_high_threshold_ports);
-#print fmt ("medium thresh ports: %s", Scan::knock_medium_threshold_ports);
-}

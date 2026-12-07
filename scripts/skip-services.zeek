@@ -8,8 +8,9 @@ export {
 		RemoveSkipPort,
 	};
 
+	# Feed of ports to add to Scan::skip_services at runtime. Empty disables
+	# the feed; see docs/CONFIGURATION.md for the file format.
 	global portexclude_file = "" &redef;
-	redef portexclude_file = "/YURT/feeds/BRO-feeds/scan-portexclude";
 
 	type Idx: record {
 		skip_port: port &type_column="t";
@@ -43,6 +44,9 @@ event port_exclude(description: Input::TableDescription, tpe: Input::Event,
 
 event zeek_init()
 {
+	if ( portexclude_file == "" )
+		return;
+
 	Input::add_table([
 	    $source=portexclude_file,
 	    $mode=Input::REREAD,

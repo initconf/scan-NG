@@ -34,6 +34,12 @@ event Scan::known_scanner_remove( idx: addr, bi: NetControl::BlockInfo)
 
 event NetControl::catch_release_forgotten(idx: addr, bi: NetControl::BlockInfo)
 {
-	Broker::publish(Cluster::worker_topic, Scan::known_scanner_remove, idx, bi);
-	Broker::publish(Cluster::proxy_topic, Scan::known_scanner_remove, idx, bi);
+	# Run the removal on THIS node too: this event fires on the manager (which
+	# publishes to workers/proxies but must also drop the scanner from its own
+	# known_scanners), and in standalone Cluster::publish is a no-op, so without
+	# the local fire the scanner would never be removed until its 1-day expiry.
+	event Scan::known_scanner_remove(idx, bi);
+
+	Cluster::publish(Cluster::worker_topic, Scan::known_scanner_remove, idx, bi);
+	Cluster::publish(Cluster::proxy_topic, Scan::known_scanner_remove, idx, bi);
 }

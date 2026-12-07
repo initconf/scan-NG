@@ -1,0 +1,52 @@
+#! /usr/bin/env bash
+#
+# log-rows LOG [field=value | field~regex]...
+#
+# Print the number of data rows in a Zeek ASCII log whose fields match every
+# condition. `field=value` is an exact match; `field~regex` is an awk ERE match.
+# A missing log counts as 0 rows. Used by the tests to state ground truth as
+# explicit assertions, e.g.:
+#
+#   test "$(log-rows scan_summary.log scanner=1.2.3.4 total_conn=30)" -ge 1
+#   test "$(log-rows notice.log note=Scan::Spike)" = 2
+
+log=$1
+shift
+[ -f "$log" ] || { echo 0; exit 0; }
+
+# Conditions go through the environment, not -v, so awk does not interpret
+# backslash escapes in the regexes.
+LOG_ROWS_CONDS="$(printf '%s\n' "$@")" awk -F'\t' '
+BEGIN {
+	n = split(ENVIRON["LOG_ROWS_CONDS"], c, "\n")
+	for ( i = 1; i <= n; i++ ) {
+		if ( c[i] == "" ) continue
+		if ( match(c[i], /[=~]/) ) {
+			k = ++nc
+			name[k] = substr(c[i], 1, RSTART - 1)
+			op[k] = substr(c[i], RSTART, 1)
+			val[k] = substr(c[i], RSTART + 1)
+		}
+	}
+}
+/^#fields/ {
+	for ( i = 2; i <= NF; i++ ) col[$i] = i - 1
+	for ( k = 1; k <= nc; k++ )
+		if ( ! (name[k] in col) ) {
+			print "log-rows: no field " name[k] > "/dev/stderr"
+			bad = 1
+		}
+	next
+}
+/^#/ { next }
+{
+	ok = 1
+	for ( k = 1; k <= nc && ok; k++ ) {
+		v = $(col[name[k]])
+		if ( op[k] == "=" && v != val[k] ) ok = 0
+		if ( op[k] == "~" && v !~ val[k] ) ok = 0
+	}
+	if ( ok ) rows++
+}
+END { if ( bad ) exit 2; print rows + 0 }
+' "$log"

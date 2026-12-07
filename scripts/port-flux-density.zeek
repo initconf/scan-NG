@@ -7,12 +7,19 @@ export {
 
 	#global concurrent_scanners_per_port: table[port] of set[addr] &write_expire=6 hrs ;
 
+	# create_expire (not write_expire): the per-port HyperLogLog is monotonic, so
+	# a busy port -- written on every hit -- would never expire under write_expire
+	# and its flux would grow without bound. A ~1 day tumbling window lets the
+	# count reset periodically so "flux density" reflects *recent* scanning of the
+	# port, which is what KnockKnock's rare-port threshold scaling needs (a port
+	# rarely scanned lately should raise the bar). Was 100 days = effectively
+	# lifetime totals, which eroded the scaling to never-fires on common ports.
 	global concurrent_scanners_per_port: table[port] of opaque of cardinality
 	    &default=function(n: any): opaque of cardinality {
 		return hll_cardinality_init(0.1, 0.99);
-	} &create_expire=100 days;
+	} &create_expire=1 day;
 
-	global flux_density_idx: table[port] of count &create_expire=7 days;
+	global flux_density_idx: table[port] of count &create_expire=1 day;
 	global flux_density_threshold: vector of count = {
 		50,
 		100,

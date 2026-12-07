@@ -17,10 +17,11 @@ export {
 
 	const read_files: set[string] = { } &redef;
 
-	global whitelist_ip_file: string = "/YURT/feeds/BRO-feeds/ip-whitelist.scan.2" &redef;
-	global whitelist_subnet_file: string =
-	    "/YURT/feeds/BRO-feeds/subnet-whitelist.scan.2" &redef;
-	global blacklist_feeds: string = "/YURT/feeds/BRO-feeds/blacklist.scan" &redef;
+	# Operator whitelist/blacklist feeds. Set these to your own files before
+	# loading this script; it is not loaded by default.
+	global whitelist_ip_file: string = "" &redef;
+	global whitelist_subnet_file: string = "" &redef;
+	global blacklist_feeds: string = "" &redef;
 
 	redef enum Notice::Type += {
 		Whitelist,
@@ -103,7 +104,7 @@ event read_whitelist_ip(description: Input::TableDescription, tpe: Input::Event,
 		}
 
 @if ( Cluster::is_enabled() )
-		Broker::publish(Cluster::proxy_topic, Scan::m_w_add_ip, ip, comment);
+		Cluster::publish(Cluster::proxy_topic, Scan::m_w_add_ip, ip, comment);
 		#event Scan::m_w_add_ip(ip, comment) ;
 @endif
 	}
@@ -118,7 +119,7 @@ event read_whitelist_ip(description: Input::TableDescription, tpe: Input::Event,
 
 @if ( Cluster::is_enabled() )
 		#event Scan::m_w_update_ip(ip, comment) ;
-		Broker::publish(Cluster::proxy_topic, Scan::m_w_update_ip, ip, comment);
+		Cluster::publish(Cluster::proxy_topic, Scan::m_w_update_ip, ip, comment);
 @endif
 	}
 
@@ -132,7 +133,7 @@ event read_whitelist_ip(description: Input::TableDescription, tpe: Input::Event,
 
 @if ( Cluster::is_enabled() )
 		#event Scan::m_w_remove_ip(ip, comment) ;
-		Broker::publish(Cluster::proxy_topic, Scan::m_w_remove_ip, ip, comment);
+		Cluster::publish(Cluster::proxy_topic, Scan::m_w_remove_ip, ip, comment);
 @endif
 	}
 
@@ -169,7 +170,7 @@ event read_whitelist_subnet(description: Input::TableDescription,
 
 @if ( Cluster::is_enabled() )
 		#event Scan::m_w_add_subnet(nets, comment);
-		Broker::publish(Cluster::proxy_topic, Scan::m_w_add_subnet, nets, comment);
+		Cluster::publish(Cluster::proxy_topic, Scan::m_w_add_subnet, nets, comment);
 @endif
 	}
 
@@ -182,7 +183,7 @@ event read_whitelist_subnet(description: Input::TableDescription,
 
 @if ( Cluster::is_enabled() )
 		#event Scan::m_w_update_subnet(nets, comment);
-		Broker::publish(Cluster::proxy_topic, Scan::m_w_update_subnet, nets, comment);
+		Cluster::publish(Cluster::proxy_topic, Scan::m_w_update_subnet, nets, comment);
 @endif
 	}
 
@@ -195,7 +196,7 @@ event read_whitelist_subnet(description: Input::TableDescription,
 
 @if ( Cluster::is_enabled() )
 		#event Scan::m_w_remove_subnet(nets, comment) ;
-		Broker::publish(Cluster::proxy_topic, Scan::m_w_remove_subnet, nets, comment);
+		Cluster::publish(Cluster::proxy_topic, Scan::m_w_remove_subnet, nets, comment);
 @endif
 	}
 }

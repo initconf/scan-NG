@@ -8,11 +8,10 @@ export {
 		BlocknetsFileReadFail,
 	};
 
-	# /YURTT/feeds/BRO-feeds/WIRED.blocknet
-	# header info
+	# Feed of already-blocked networks. Example header and rows:
 	#fields NETWORK    BLOCK_FLAVOR
-	#2.187.44.0/24   blocknet
-	#2.187.45.0/24   blocknet
+	#198.51.100.0/24   blocknet
+	#203.0.113.0/24   blocknet
 
 	type blocknet_Idx: record {
 		NETWORK: subnet;
@@ -24,7 +23,8 @@ export {
 	};
 
 	global blocked_nets: table[subnet] of blocknet_Val = table() &redef;
-	global blocknet_feed = "/YURT/feeds/BRO-feeds/WIRED.blocknet" &redef;
+	# Path to your site's blocked-network feed. Empty disables the feed.
+	global blocknet_feed = "" &redef;
 }
 
 # FAILURE-CHECK
@@ -38,22 +38,23 @@ hook Notice::policy(n: Notice::Info)
 	}
 }
 
-# handle this failure
-# Reporter::WARNING  /YURT/feeds/BRO-feeds/WIRED.blocknet.2/Input::READER_ASCII:
-#	Init: cannot open /YURT/feeds/BRO-feeds/WIRED.blocknet.2    (empty)
+# Surface a feed that is configured but unreadable, e.g.
+# Reporter::WARNING  <blocknet_feed>/Input::READER_ASCII: Init: cannot open ...
 
 event reporter_warning(t: time, msg: string, location: string)
 {
-	if ( /WIRED.blocknet.*\/Input::READER_ASCII: Init: cannot open/ in msg ) {
+	if ( blocknet_feed == "" )
+		return;
+
+	local file_pat = fmt("%s\/Input::READER_ASCII: Init: cannot open", blocknet_feed);
+
+	if ( file_pat in msg ) {
 		NOTICE([$note=BlocknetsFileReadFail, $msg=fmt("%s", msg)]);
 	}
 }
 
 event Input::end_of_data(name: string, source: string)
 {
-	if ( /WIRED.blocknet/ in name ) {
-		print fmt("name=%s, source=%s, records=%s", name, source, |source|);
-	}
 # since subnet table is zero size
 # we poulate with local_nets
 
@@ -84,6 +85,9 @@ event line(description: Input::TableDescription, tpe: Input::Event,
 
 event zeek_init() &priority=10
 {
+	if ( blocknet_feed == "" )
+		return;
+
 	Input::add_table([
 	    $source=blocknet_feed,
 	    $name="blocked_nets",

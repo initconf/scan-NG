@@ -1,6 +1,6 @@
 # policy to determine backscatter traffic which is mainly charaterized by:
 # No Syn seen from Originator but only syn-ack, or Fin seen
-# Backscatter is primarily result of someone spoofing LBL address space to participate
+# Backscatter is primarily result of someone spoofing local address space to participate
 # in a DoS.
 # use of this policy is so that we needlessly don't block a victim IP
 # intention of this policy is to mostly provide scan-detection an advice about backscatter status
@@ -44,11 +44,6 @@ export {
 	global check_Backscatter: function(cid: conn_id, established: bool,
 	    reverse: bool): bool;
 	global filterate_Backscatter: function(c: connection, darknet: bool): string;
-}
-
-event zeek_done ()
-{
-	print fmt ("backscatter: %s", distinct_backscatter_peers);
 }
 
 function c_check_backscatter_thresholds(orig: addr, s_port: port, resp: addr): bool
@@ -171,7 +166,7 @@ function check_Backscatter(cid: conn_id, established: bool, reverse: bool): bool
 	return result;
 }
 
-#[id=[orig_h=167.114.206.157, orig_p=9010/tcp, resp_h=128.3.64.182, resp_p=49003/tcp],
+#[id=[orig_h=167.114.206.157, orig_p=9010/tcp, resp_h=192.0.2.182, resp_p=49003/tcp],
 #orig=[size=0, state=6, num_pkts=2, num_bytes_ip=80, flow_label=0],
 #resp=[size=0, state=0, num_pkts=0, num_bytes_ip=0, flow_label=0],
 #start_time=1456189676.188253,
@@ -179,7 +174,7 @@ function check_Backscatter(cid: conn_id, established: bool, reverse: bool): bool
 #service={\x0a\x0a},
 #history=R,
 #uid=CqjpWA43cXknfcEVIh,
-#conn=[ts=1456189676.188253, uid=CqjpWA43cXknfcEVIh, id=[orig_h=167.114.206.157, orig_p=9010/tcp, resp_h=128.3.64.182, resp_p=49003/tcp], proto=tcp, service=<uninitialized>, duration=0.000003, orig_bytes=0, resp_bytes=0, conn_state=RSTOS0, local_orig=<uninitialized>, local_resp=<uninitialized>, missed_bytes=0, history=R, orig_pkts=2, orig_ip_bytes=80, resp_pkts=0, resp_ip_bytes=0,
+#conn=[ts=1456189676.188253, uid=CqjpWA43cXknfcEVIh, id=[orig_h=167.114.206.157, orig_p=9010/tcp, resp_h=192.0.2.182, resp_p=49003/tcp], proto=tcp, service=<uninitialized>, duration=0.000003, orig_bytes=0, resp_bytes=0, conn_state=RSTOS0, local_orig=<uninitialized>, local_resp=<uninitialized>, missed_bytes=0, history=R, orig_pkts=2, orig_ip_bytes=80, resp_pkts=0, resp_ip_bytes=0,
 #
 
 function filterate_Backscatter(c: connection, darknet: bool): string

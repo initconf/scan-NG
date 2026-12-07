@@ -87,7 +87,17 @@ function reset_counters()
 event dump_stats()
 {
 	#log_reporter(fmt ("dump_stats calling send_perf_counters: %s", s_counters ),0); 
-	event Scan::m_w_send_performance_counters(T);
+@if ( Cluster::is_enabled() )
+	Cluster::publish(Cluster::worker_topic, Scan::m_w_send_performance_counters, T);
+@else
+	# Standalone: this node is the whole cluster and s_counters is already the
+	# cumulative total (what the manager reports). Don't run the worker->manager
+	# round trip locally: the "manager" handler would add s_counters into itself
+	# and double every counter at each dump. reporter.log only (log_reporter
+	# would also print to stdout standalone).
+	event reporter_info(network_time(), fmt("STATISTICS: %s", s_counters),
+	    peer_description);
+@endif
 
 	schedule stat_freq { dump_stats() };
 }
@@ -100,37 +110,21 @@ event zeek_init()
 
 @endif
 
-#@if (  Cluster::is_enabled() )
-#@load base/frameworks/cluster
-#redef Cluster::manager2worker_events += /Scan::m_w_send_performance_counters/ ;
-#redef Cluster::worker2manager_events += /Scan::w_m_update_performance_counters/ ;
-#@endif
-
-@if ( Cluster::is_enabled() )
-
-@if ( Cluster::local_node_type() == Cluster::MANAGER )
-event zeek_init()
-{
-	Broker::auto_publish(Cluster::worker_topic,
-	    Scan::m_w_send_performance_counters);
-}
-@else
-event zeek_init()
-{
-	Broker::auto_publish(Cluster::manager_topic,
-	    Scan::w_m_update_performance_counters);
-}
-@endif
-
-@endif
-
 @if ( ( Cluster::is_enabled() && Cluster::local_node_type() != Cluster::MANAGER ) || ( ! Cluster::is_enabled() ) )
 
 event Scan::m_w_send_performance_counters(send: bool)
 {
 	worker_count = 0;
 	#log_reporter(fmt ("m_w_send_performance_counters calling w_m_update_performance_counters" ),0); 
+	# Tag the reply with this node so the manager can tell when every worker
+	# has answered (check-scan.zeek only sets it once a connection is seen).
+	s_counters$event_peer = fmt("%s", peer_description);
+@if ( Cluster::is_enabled() )
+	Cluster::publish(Cluster::manager_topic, Scan::w_m_update_performance_counters,
+	    s_counters);
+@else
 	event Scan::w_m_update_performance_counters(s_counters);
+@endif
 	reset_counters();
 }
 

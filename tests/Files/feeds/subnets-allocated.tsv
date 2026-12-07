@@ -1,0 +1,4 @@
+#fields	Network	Gateway	Enclaves	Use
+192.168.1.0/24	192.168.1.1	TEST	heartbeat
+192.168.200.0/24	192.168.200.254	TEST	A targets
+192.168.201.0/24	192.168.201.254	TEST	B targets

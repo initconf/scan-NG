@@ -1,0 +1,34 @@
+#! /usr/bin/env bash
+#
+# scan-ng diff-canonifier.
+#
+# Neutralizes volatile fields in scan-ng logs so baselines stay stable across
+# environments, then delegates to Zeek's standard timestamp canonifier.
+#
+# GeoIP is NOT volatile: the tests load a pinned fixture DB (testing-config.zeek
+# -> Files/GeoIP), so country codes and haversine distances are deterministic and
+# are asserted as-is. (They used to be masked here, but GeoIP also drives
+# KnockKnock's *threshold*, so masking the text never made detection portable.)
+#
+# What is volatile and why:
+#   - "port-flux-density: <n>" embedded in notice `msg` fields. This is a
+#     HyperLogLog *estimate* of the number of distinct scanners seen on a port,
+#     not an exact count. It is deterministic for a given Zeek build (the
+#     package pins global_hash_seed), but the estimate shifts by a few counts
+#     across Zeek versions because the underlying hashing changes, so baselines
+#     that embedded it broke on every upgrade. The detection it feeds is what
+#     the tests assert; the estimate itself is not.
+#   - The leading timestamps and #open/#close markers (handled by Zeek's
+#     diff-remove-first-timestamp).
+#
+# scan_rate / duration / latency are
+# derived purely from pcap timing and are deterministic, so they are kept too.
+# The Scan::Spike "with <n> IPs" counts are exact (not HLL-derived) and are
+# likewise kept.
+
+# Shipped with the package (a copy of Zeek's testing/scripts helper).
+CANON="$(dirname "$0")/../Scripts/diff-remove-first-timestamp"
+
+sed -E \
+    -e 's/port-flux-density: [0-9]+/port-flux-density: XXXX/g' \
+| "$CANON"

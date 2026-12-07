@@ -41,8 +41,10 @@ export {
 	global thresh_check: function(v: vector of count, idx: table[addr] of count,
 	    orig: addr, n: count): bool;
 
-	global rps_idx: table[addr] of count &default=1 &read_expire=1 days &redef;
-	global rops_idx: table[addr] of count &default=1 &read_expire=1 days &redef;
+	# 0-based: index 0 is the first threshold (report_peer_scan[0]=20). Defaulting
+	# to 1 skipped the first stage so inbound detection only started at 30.
+	global rps_idx: table[addr] of count &default=0 &read_expire=1 days &redef;
+	global rops_idx: table[addr] of count &default=0 &read_expire=1 days &redef;
 
 	# Expire functions that trigger summaries.
 	global scan_sum: function(t: table[addr] of set[addr], orig: addr): interval;
@@ -90,7 +92,7 @@ function thresh_check(v: vector of count, idx: table[addr] of count, orig: addr,
 		return F;
 	}
 
-	if ( idx[orig] <= |v| && n >= v[idx[orig]] ) {
+	if ( idx[orig] < |v| && n >= v[idx[orig]] ) {
 		++idx[orig];
 		return T;
 	} else
@@ -138,6 +140,7 @@ function filterate_AddressScan(c: connection, established: bool, reverse: bool):
 {
 
 
+
 	# lets handle established connections differently for now
 	# since we have many corner caseses around it
 	if ( established)
@@ -152,6 +155,8 @@ function filterate_AddressScan(c: connection, established: bool, reverse: bool):
 	if ( trans != tcp )
 		return "";
 
+	# TODO: 2025-12-18 - unsure if this is valid
+
 	if (!( c$history == "S" || c$history == "SW" ||
 		 c$history == "Sr" || c$history == "SWr"))
 		return "" ;
@@ -165,6 +170,7 @@ function filterate_AddressScan(c: connection, established: bool, reverse: bool):
 	local resp = reverse ? id$orig_h : id$resp_h;
 	local outbound = Site::is_local_addr(orig);
 	local orig_p = c$id$orig_p;
+
 
 	# unless a known_scanner consider everything a scanner
 	if ( orig in Scan::known_scanners && Scan::known_scanners[orig]$status )
@@ -222,6 +228,9 @@ function filterate_AddressScan(c: connection, established: bool, reverse: bool):
 	if ( orig in ignored_scanners )
 		return "";
 
+
+
+
 	return "A";
 }
 
@@ -263,12 +272,15 @@ function check_AddressScan(cid: conn_id, established: bool, reverse: bool): bool
 
 	local n = 0;
 
-	if ( ( ! established ) && # not established, service not expressly allowed
-	# not known peer set
-	( orig !in distinct_peers || resp !in distinct_peers[orig] )
-	    || ( orig !in c_distinct_peers || resp_count != 0.0 )
-	    && # want to consider service for scan detection
-	( analyze_all_services || service in analyze_services ) ) {
+	# Intended grouping: not-established AND a new (orig,resp) peer AND a service
+	# we analyze. The parentheses were missing, and since && binds tighter than
+	# ||, the whole test had collapsed to roughly `!established || <analyzed>` --
+	# so established connections were counted as scan peers. The inner (...) wraps
+	# the two storage-mode variants of the new-peer check.
+	if ( ( ! established )
+	    && ( ( orig !in distinct_peers || resp !in distinct_peers[orig] )
+	         || ( orig !in c_distinct_peers || resp_count != 0.0 ) )
+	    && ( analyze_all_services || service in analyze_services ) ) {
 		if ( enable_big_tables ) {
 			if ( orig !in distinct_peers )
 				distinct_peers[orig] = set();

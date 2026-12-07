@@ -57,15 +57,14 @@ function not_scanner(cid: conn_id): bool
 	if ( orig in Scan::whitelist )
 		return T;
 
-@ifdef (YURT::CLOUDFLARE)
-	if ( orig in YURT::CLOUDFLARE)
+	# A site's own exemptions (see Scan::exempt_source in scan-base.zeek).
+	if ( ! hook Scan::exempt_source(orig) )
 		return T;
-@endif
 
 	if ( orig in Scan::whitelist_subnet )
 		return T;
 
-	# ignore scan sources 
+	# ignore scan sources (e.g. your own authorised vulnerability scanners)
 	if ( orig in skip_scan_sources )
 		return T;
 
@@ -125,7 +124,6 @@ function check_scan(c: connection, established: bool, reverse: bool)
 	local orig = c$id$orig_h;
 
 
-
 	# already a known_scanner
 	if ( orig in Scan::known_scanners && Scan::known_scanners[orig]$status ) {
 		#print fmt ("Known_scanner: %s", c$id);
@@ -153,14 +151,10 @@ function check_scan(c: connection, established: bool, reverse: bool)
 	if ( Site::is_local_addr(resp) && resp !in Scan::subnet_table ) {
 		darknet = T;
 
-
-	if (orig in hs || isHotSubnet(orig))
-		darknet = T ;
-
 		#print fmt ("DARKNET: %s, %s", c$uid, c$id);
 
-	if ( gather_statistics )
-		s_counters$darknet_counter += 1;
+		if ( gather_statistics )
+			s_counters$darknet_counter += 1;
 	} # only watch for live subnets - since conn_state_remove adds
 	# 5.0 sec of latency to tcp_attempt_delay
 	# Unsuccessful is defined as at least tcp_attempt_delay seconds
@@ -177,7 +171,6 @@ function check_scan(c: connection, established: bool, reverse: bool)
 	local filter__KnockKnock = "";
 	local filter__LandMine = "";
 	local filter__AddressScan = "";
-	local filter__PortScan = "";
 	local filter_port_knock = "";
 	local filter__LowPortTroll = "";
 
@@ -208,17 +201,15 @@ function check_scan(c: connection, established: bool, reverse: bool)
 	if ( activate_LowPortTrolling && ! uid_table[c$uid] )
 		filter__LowPortTroll = Scan::filterate_LowPortTroll(c, established, reverse);
 
-	if ( activate_PortScan && ! uid_table[c$uid] )
-		filter__PortScan = Scan::filterate_PortScan(c, established, reverse);
-
+	# PortScan removed from scan-ng (see docs/DETECTORS.md) -- it detected nothing and
+	# its no-op filterate returned "P" for every connection, defeating the gate.
 
 	if (   /K/ in filter__KnockKnock
 	    || /S/ in filter__SubnetKnock
 	    || /L/ in filter__LandMine
 	    || /B/ in filter__Backscatter
 	    || /A/ in filter__AddressScan
-	    || /T/ in filter__LowPortTroll
-	    || /P/ in filter__PortScan ) {
+	    || /T/ in filter__LowPortTroll ) {
 		# So connection met one or more of heuristic filteration criterias
 		# send for further determination into check-scan-impl.bro now
 
@@ -229,9 +220,9 @@ function check_scan(c: connection, established: bool, reverse: bool)
 		# is not again sent - for example if C is already processed in scan-engine for new_connection, lets not
 		# process same C for subsiquent TCP events such as conn_terminate or conn_rejected etc.
 		if ( c$uid !in uid_table ) {
-			local filterator = fmt("%s%s%s%s%s%s%s", filter__KnockKnock, filter__LandMine,
+			local filterator = fmt("%s%s%s%s%s%s", filter__KnockKnock, filter__LandMine,
 			    filter__Backscatter, filter__AddressScan,
-			    filter__PortScan, filter__LowPortTroll,filter__SubnetKnock);
+			    filter__LowPortTroll, filter__SubnetKnock);
 			uid_table[c$uid] = T;
 			check_scan_cache(c, established, reverse, filterator);
 			add scan_candidates[c$id$orig_h];
@@ -242,6 +233,7 @@ function check_scan(c: connection, established: bool, reverse: bool)
 # speed up landmine and knockknock for darknet space
 event new_connection(c: connection)
 {
+
 	#print fmt ("new_connection");
 	# for new connections we just want to supply C and only for darknet spaces
 	# to speed up reaction time and to avoind tcp_expire_delays of 5.0 sec
@@ -272,6 +264,7 @@ event new_connection(c: connection)
 
 event connection_state_remove(c: connection)
 {
+
 	# only external IPs
 	if ( c$id$orig_h in Site::local_nets )
 		return;
